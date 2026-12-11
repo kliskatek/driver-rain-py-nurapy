@@ -137,6 +137,22 @@ inventory_stream_notification = InventoryStreamNotification(stopped=False, round
 notified_tags = [NurTagDataMeta(rssi=-51, scaled_rssi=93, timestamp=5, frequency=866300, pc=13312, channel=1, antenna_id=0, epc=bytearray(b'Q\x10\x12\x03(\x000\x00\x00\x00V\x04'))]
 `
 
+## Threads
+
+- `connect()` starts two threads: `RxThread` reads the serial port (it waits for data up to 10 ms at a time) and
+  `CallbackThread` calls the notification callback. `disconnect()` ends both, also after the port was lost.
+- The notification callback runs on `CallbackThread`. An exception in it is logged and the next notifications still
+  arrive; notifications not delivered when `disconnect()` is called are dropped.
+- When the port goes away (USB unplugged), `RxThread` ends and `is_connected()` becomes `False`.
+
+## Changelog
+
+- **1.2.0** (not released yet): the threads above. Up to 1.1.1 `RxThread` spun without a pause (also after the port
+  was lost), `CallbackThread` started in the constructor and never ended (one per `NurAPY` object), an exception in
+  the callback ended it, and `disconnect()` did nothing once the port was lost. Also tag memory Read and Write
+  (`read_tag`, `write_tag`) with EPC singulation.
+- **1.1.1**: RX packet framing fixed; the parser never blocks.
+
 ## License
 
 `nurapy` is distributed under the terms of the [MIT](https://spdx.org/licenses/MIT.html) license.

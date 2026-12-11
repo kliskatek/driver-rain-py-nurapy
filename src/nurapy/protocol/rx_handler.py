@@ -1,7 +1,7 @@
 import logging
 import queue
 import struct
-from threading import Thread
+from threading import Thread, current_thread
 from typing import Callable, List
 
 from . import Packet
@@ -29,18 +29,51 @@ class RxHandler:
         self.response_queue = queue.Queue()
         self.notification_queue = queue.Queue()
         self.notification_callback = None
-        self._callback_thread = Thread(target=self._callback_thread_fxn, daemon=True, name='CallbackThread')
+        self._callback_thread = None
+
+    def start(self) -> None:
+        """Start the thread that calls the notification callback (NurAPY.connect() does). Up to 1.1.1 it started
+        in the constructor and never ended: one thread per NurAPY object."""
+        if self._callback_thread is not None and self._callback_thread.is_alive():
+            return
+        self.notification_queue = queue.Queue()
+        self._callback_thread = Thread(target=self._callback_thread_fxn, args=(self.notification_queue,),
+                                       daemon=True, name='CallbackThread')
         self._callback_thread.start()
+
+    def stop(self, timeout: float = 1.0) -> None:
+        """End the callback thread. Notifications not delivered yet are dropped; a callback already running is
+        waited for, up to `timeout`."""
+        thread, self._callback_thread = self._callback_thread, None
+        if thread is None:
+            return
+        q = self.notification_queue
+        while True:
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
+        q.put(None)
+        if thread is not current_thread():
+            thread.join(timeout)
 
     def set_notification_callback(self, callback: Callable[[InventoryStreamNotification,
                                                             List[NurTagDataMeta]], None]) -> None:
         self.notification_callback = callback
 
-    def _callback_thread_fxn(self) -> None:
+    def _callback_thread_fxn(self, notifications: queue.Queue) -> None:
         while True:
-            notification, tags = self.notification_queue.get()
-            if self.notification_callback:
-                self.notification_callback(notification, tags)
+            item = notifications.get()
+            if item is None:
+                return
+            notification, tags = item
+            callback = self.notification_callback
+            if callback:
+                try:
+                    callback(notification, tags)
+                except Exception:
+                    # Up to 1.1.1 an exception in the app's callback ended this thread: no more notifications.
+                    logger.exception('Notification callback failed')
 
     def append_data(self, data):
         if data is not None:

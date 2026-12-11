@@ -36,8 +36,13 @@ class NurAPY:
         if connection_string:
             self.connection_string = connection_string
         # TODO: Parse connection string to determine transport type (serial only for now)
+        if self.transport is not None:
+            self.transport.disconnect()     # a previous connection: close its port and RX thread
         self.transport = SerialPort(read_callback=self._rx_handler.append_data)
-        return self.transport.connect(connection_string)
+        if not self.transport.connect(self.connection_string):
+            return False
+        self._rx_handler.start()
+        return True
 
     def is_connected(self) -> bool:
         if self.transport is None:
@@ -45,7 +50,12 @@ class NurAPY:
         return self.transport.is_connected()
 
     def disconnect(self) -> bool:
+        """Close the port and end the driver's threads, also when the port was already lost."""
+        self._rx_handler.stop()
+        if self.transport is None:
+            return True
         if not self.is_connected():
+            self.transport.disconnect()     # the port was lost: still end its RX thread
             logger.info('Transport already disconnected.')
             return True
         try:
@@ -64,6 +74,7 @@ class NurAPY:
             if not self.transport.connect(self.connection_string):
                 logger.info('Transport is disconnected.')
                 return None
+            self._rx_handler.start()
 
         logger.info('TX -> ' + command_packet.get_command_code().name)
         if has_response:
